@@ -54,6 +54,8 @@
   <div id="countBox">
     <div>腕振り回数</div>
     <div><span id="count">-</span> 回</div>
+    <button id="startBtn" disabled>計測開始</button>
+    <button id="pauseBtn" disabled>一時停止</button>
     <button id="resetBtn" disabled>回数を0に戻す</button>
   </div>
 
@@ -68,6 +70,7 @@
     const DEVICE_NAME = "Arduino_BLE_Demo";
     const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const COMMAND_UUID = "beb5483f-36e1-4688-b7f5-ea07361b26a8";
     const DATA_TIMEOUT_MS = 5000; // この時間データが来なければ警告
 
     const connectBtn = document.getElementById("connectBtn");
@@ -77,10 +80,16 @@
     const lastTimeEl = document.getElementById("lastTime");
 
     const countEl = document.getElementById("count");
+    const startBtn = document.getElementById("startBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
     const resetBtn = document.getElementById("resetBtn");
 
-    let total = null; // マイコンが電源ONから数えた回数
-    let base = 0;     // 「0に戻す」を押した時点の回数
+    // 回数と計測状態はマイコンが管理し、ページは受信した値を表示する
+    let count = null;    // 未受信なら null
+    let running = null;  // true: 計測中 / false: 停止中 / null: 不明
+    let commandChar = null;
+    let sending = false;
+    let commandFailed = false;
     let device = null;
     let ready = false;          // 通信の準備まで完了しているか
     let userDisconnect = false; // 切断ボタンによる切断か
@@ -92,9 +101,13 @@
       statusEl.className = type;
     }
 
-    function showCount() {
-      countEl.textContent = total === null ? "-" : total - base;
-      resetBtn.disabled = total === null;
+    function render() {
+      countEl.textContent = count === null ? "-" : count;
+      startBtn.textContent = count > 0 ? "計測再開" : "計測開始";
+      const canSend = ready && commandChar !== null && !sending && running !== null;
+      startBtn.disabled = !(canSend && !running);
+      pauseBtn.disabled = !(canSend && running);
+      resetBtn.disabled = !(canSend && count > 0);
     }
 
     function onData(event) {
@@ -103,19 +116,39 @@
       lastTimeEl.textContent = new Date().toLocaleTimeString("ja-JP");
       lastReceivedAt = Date.now();
 
-      const match = text.match(/^SWING (\d+)$/);
-      if (match) {
-        total = Number(match[1]);
-        if (total < base) base = 0; // マイコンが再起動して0から数え直した
-        showCount();
-      }
+      const match = text.match(/^(RUN|PAUSE) (\d+)$/);
+      running = match ? match[1] === "RUN" : null;
+      if (match) count = Number(match[2]);
+      render();
+
       if (!ready) return;
-      if (match) {
-        setStatus("接続中（計測中）", "ok");
-      } else if (text === "ERR IMU") {
+      if (text === "ERR IMU") {
         setStatus("接続中ですが、加速度センサーを読み取れません", "err");
+      } else if (!match) {
+        setStatus("接続中ですが、マイコンのコードが古いようです。新しいコードを書き込んでください", "warn");
+      } else if (!commandChar) {
+        setStatus("操作用の通信が見つかりません。PCやスマホのBluetoothを一度オフにしてから、接続し直してください", "warn");
+      } else if (commandFailed) {
+        setStatus("操作を送信できませんでした。もう一度ボタンを押してください", "err");
       } else {
-        setStatus("接続中ですが、腕振り計測用のコードが書き込まれていません", "warn");
+        setStatus(running ? "接続中（計測中）" : "接続中（停止中）", "ok");
+      }
+    }
+
+    // マイコンへ操作を送る。画面はマイコンからの返信を受けて切り替わる
+    async function sendCommand(command) {
+      sending = true;
+      commandFailed = false;
+      render();
+      try {
+        await commandChar.writeValueWithResponse(new TextEncoder().encode(command));
+      } catch (error) {
+        console.error(error);
+        commandFailed = true;
+        if (ready) setStatus("操作を送信できませんでした。もう一度ボタンを押してください", "err");
+      } finally {
+        sending = false;
+        render();
       }
     }
 
@@ -123,6 +156,8 @@
       if (!ready) return; // 接続処理中の失敗は connect() 側で表示する
       ready = false;
       connectBtn.textContent = "Bluetooth接続";
+      commandChar = null;
+      render();
       if (userDisconnect) {
         setStatus("未接続（切断しました）");
       } else {
@@ -139,6 +174,11 @@
       connectBtn.disabled = true;
       userDisconnect = false;
       device = null;
+      running = null;
+      count = null;
+      commandChar = null;
+      commandFailed = false;
+      render();
       try {
         setStatus("デバイスを検索中...");
         device = await navigator.bluetooth.requestDevice({
@@ -156,11 +196,18 @@
         const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
         characteristic.addEventListener("characteristicvaluechanged", onData);
         await characteristic.startNotifications();
+        try {
+          commandChar = await service.getCharacteristic(COMMAND_UUID);
+        } catch (error) {
+          if (error.name !== "NotFoundError") throw error;
+          commandChar = null; // 古いコードのマイコン。onData() で案内を表示する
+        }
 
         ready = true;
         lastReceivedAt = Date.now();
         connectBtn.textContent = "切断";
         setStatus("接続中（データ待ち）", "ok");
+        render();
       } catch (error) {
         if (device && device.gatt.connected) device.gatt.disconnect();
         if (!device && error.name === "NotFoundError") {
@@ -182,10 +229,9 @@
       }
     });
 
-    resetBtn.addEventListener("click", () => {
-      base = total;
-      showCount();
-    });
+    startBtn.addEventListener("click", () => sendCommand("START"));
+    pauseBtn.addEventListener("click", () => sendCommand("PAUSE"));
+    resetBtn.addEventListener("click", () => sendCommand("RESET"));
 
     // 接続中なのにデータが届かない状態を検出する
     setInterval(() => {
