@@ -3,86 +3,152 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Arduino Bluetooth 接続テスト</title>
+  <title>XIAO nRF52840 Sense 接続確認</title>
   <style>
     body {
       font-family: sans-serif;
       max-width: 640px;
       margin: 48px auto;
       padding: 0 16px;
+      color: #1f2937;
     }
+    h1 { font-size: 24px; }
     button {
       font-size: 16px;
       padding: 10px 20px;
       cursor: pointer;
     }
+    button:disabled { cursor: default; }
     #status {
-      margin-top: 20px;
+      margin: 20px 0;
       padding: 14px;
       border-radius: 6px;
       background: #f3f4f6;
       font-weight: bold;
     }
-    .ok {
-      background: #dcfce7 !important;
-      color: #166534;
+    #status.ok   { background: #dcfce7; color: #166534; }
+    #status.warn { background: #fef3c7; color: #92400e; }
+    #status.err  { background: #fee2e2; color: #991b1b; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td {
+      padding: 10px 4px;
+      border-bottom: 1px solid #e5e7eb;
+      text-align: left;
     }
-    .err {
-      background: #fee2e2 !important;
-      color: #991b1b;
-    }
+    th { width: 40%; font-weight: normal; color: #4b5563; }
   </style>
 </head>
 <body>
-  <h1>Arduino BLE 接続確認</h1>
+  <h1>XIAO nRF52840 Sense 接続確認</h1>
   <button id="connectBtn">Bluetooth接続</button>
-  <div id="status">未接続</div>
+  <div id="status" role="status">未接続</div>
+
+  <table>
+    <tr><th>デバイス名</th><td id="deviceName">-</td></tr>
+    <tr><th>受信データ</th><td id="received">-</td></tr>
+    <tr><th>最終受信時刻</th><td id="lastTime">-</td></tr>
+  </table>
 
   <script>
+    // マイコン側のコードと同じ値にすること
+    const DEVICE_NAME = "Arduino_BLE_Demo";
     const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const DATA_TIMEOUT_MS = 5000; // この時間データが来なければ警告
 
     const connectBtn = document.getElementById("connectBtn");
     const statusEl = document.getElementById("status");
+    const deviceNameEl = document.getElementById("deviceName");
+    const receivedEl = document.getElementById("received");
+    const lastTimeEl = document.getElementById("lastTime");
+
+    let device = null;
+    let ready = false;          // 通信の準備まで完了しているか
+    let userDisconnect = false; // 切断ボタンによる切断か
+    let lastReceivedAt = 0;
 
     function setStatus(text, type = "") {
-      statusEl.textContent = text;
+      // 同じ内容の再設定で読み上げが繰り返されないようにする
+      if (statusEl.textContent !== text) statusEl.textContent = text;
       statusEl.className = type;
     }
 
-    connectBtn.addEventListener("click", async () => {
+    function onData(event) {
+      receivedEl.textContent = new TextDecoder().decode(event.target.value);
+      lastTimeEl.textContent = new Date().toLocaleTimeString("ja-JP");
+      lastReceivedAt = Date.now();
+      if (ready) setStatus("接続中（データ受信中）", "ok");
+    }
+
+    function onDisconnected() {
+      if (!ready) return; // 接続処理中の失敗は connect() 側で表示する
+      ready = false;
+      connectBtn.textContent = "Bluetooth接続";
+      if (userDisconnect) {
+        setStatus("未接続（切断しました）");
+      } else {
+        setStatus("接続が切れました。電源と距離を確認して、もう一度接続してください", "err");
+      }
+    }
+
+    async function connect() {
       if (!navigator.bluetooth) {
-        setStatus("このブラウザはWeb Bluetooth非対応です（Chrome / Edge等を確認してください）", "err");
+        setStatus("このブラウザはWeb Bluetooth非対応です。PCまたはAndroidのChrome / Edgeで開いてください", "err");
         return;
       }
 
+      connectBtn.disabled = true;
+      userDisconnect = false;
+      device = null;
       try {
         setStatus("デバイスを検索中...");
-
-        const device = await navigator.bluetooth.requestDevice({
-          filters: [{ name: "Arduino_BLE_Demo" }],
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: DEVICE_NAME }],
           optionalServices: [SERVICE_UUID]
         });
+        deviceNameEl.textContent = device.name || DEVICE_NAME;
+        receivedEl.textContent = "-";
+        lastTimeEl.textContent = "-";
+        device.addEventListener("gattserverdisconnected", onDisconnected);
 
-        device.addEventListener("gattserverdisconnected", () => {
-          setStatus(`切断されました: ${device.name || "Arduino"}`, "err");
-        });
-
+        setStatus("接続処理中...");
         const server = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
-
+        characteristic.addEventListener("characteristicvaluechanged", onData);
         await characteristic.startNotifications();
-        characteristic.addEventListener("characteristicvaluechanged", (event) => {
-          const value = new TextDecoder().decode(event.target.value);
-          setStatus(`Bluetooth通信に成功しました（デバイス: ${device.name} / 受信: ${value}）`, "ok");
-        });
 
-        setStatus(`Bluetooth通信に成功しました（デバイス: ${device.name}）`, "ok");
+        ready = true;
+        lastReceivedAt = Date.now();
+        connectBtn.textContent = "切断";
+        setStatus("接続中（データ待ち）", "ok");
       } catch (error) {
-        setStatus(`接続失敗: ${error.message}`, "err");
+        if (device && device.gatt.connected) device.gatt.disconnect();
+        if (!device && error.name === "NotFoundError") {
+          setStatus("未接続（デバイスが選択されませんでした）");
+        } else {
+          setStatus(`接続失敗: ${error.message}`, "err");
+        }
+      } finally {
+        connectBtn.disabled = false;
+      }
+    }
+
+    connectBtn.addEventListener("click", () => {
+      if (ready) {
+        userDisconnect = true;
+        device.gatt.disconnect();
+      } else {
+        connect();
       }
     });
+
+    // 接続中なのにデータが届かない状態を検出する
+    setInterval(() => {
+      if (ready && Date.now() - lastReceivedAt > DATA_TIMEOUT_MS) {
+        setStatus("接続中ですが、データが届いていません", "warn");
+      }
+    }, 1000);
   </script>
 </body>
 </html>
