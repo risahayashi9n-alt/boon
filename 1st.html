@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>XIAO nRF52840 Sense 接続確認</title>
+  <title>腕振りカウンター</title>
   <style>
     body {
       font-family: sans-serif;
@@ -29,6 +29,14 @@
     #status.ok   { background: #dcfce7; color: #166534; }
     #status.warn { background: #fef3c7; color: #92400e; }
     #status.err  { background: #fee2e2; color: #991b1b; }
+    #countBox { margin: 24px 0; text-align: center; }
+    #count {
+      font-size: 96px;
+      font-weight: bold;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    #countBox button { margin-top: 12px; }
     table { width: 100%; border-collapse: collapse; }
     th, td {
       padding: 10px 4px;
@@ -39,9 +47,15 @@
   </style>
 </head>
 <body>
-  <h1>XIAO nRF52840 Sense 接続確認</h1>
+  <h1>腕振りカウンター</h1>
   <button id="connectBtn">Bluetooth接続</button>
   <div id="status" role="status">未接続</div>
+
+  <div id="countBox">
+    <div>腕振り回数</div>
+    <div><span id="count">-</span> 回</div>
+    <button id="resetBtn" disabled>回数を0に戻す</button>
+  </div>
 
   <table>
     <tr><th>デバイス名</th><td id="deviceName">-</td></tr>
@@ -62,6 +76,11 @@
     const receivedEl = document.getElementById("received");
     const lastTimeEl = document.getElementById("lastTime");
 
+    const countEl = document.getElementById("count");
+    const resetBtn = document.getElementById("resetBtn");
+
+    let total = null; // マイコンが電源ONから数えた回数
+    let base = 0;     // 「0に戻す」を押した時点の回数
     let device = null;
     let ready = false;          // 通信の準備まで完了しているか
     let userDisconnect = false; // 切断ボタンによる切断か
@@ -73,11 +92,31 @@
       statusEl.className = type;
     }
 
+    function showCount() {
+      countEl.textContent = total === null ? "-" : total - base;
+      resetBtn.disabled = total === null;
+    }
+
     function onData(event) {
-      receivedEl.textContent = new TextDecoder().decode(event.target.value);
+      const text = new TextDecoder().decode(event.target.value);
+      receivedEl.textContent = text;
       lastTimeEl.textContent = new Date().toLocaleTimeString("ja-JP");
       lastReceivedAt = Date.now();
-      if (ready) setStatus("接続中（データ受信中）", "ok");
+
+      const match = text.match(/^SWING (\d+)$/);
+      if (match) {
+        total = Number(match[1]);
+        if (total < base) base = 0; // マイコンが再起動して0から数え直した
+        showCount();
+      }
+      if (!ready) return;
+      if (match) {
+        setStatus("接続中（計測中）", "ok");
+      } else if (text === "ERR IMU") {
+        setStatus("接続中ですが、加速度センサーを読み取れません", "err");
+      } else {
+        setStatus("接続中ですが、腕振り計測用のコードが書き込まれていません", "warn");
+      }
     }
 
     function onDisconnected() {
@@ -141,6 +180,11 @@
       } else {
         connect();
       }
+    });
+
+    resetBtn.addEventListener("click", () => {
+      base = total;
+      showCount();
     });
 
     // 接続中なのにデータが届かない状態を検出する
