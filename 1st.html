@@ -1,11 +1,88 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <title>テストページ</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arduino Bluetooth 接続テスト</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 640px;
+      margin: 48px auto;
+      padding: 0 16px;
+    }
+    button {
+      font-size: 16px;
+      padding: 10px 20px;
+      cursor: pointer;
+    }
+    #status {
+      margin-top: 20px;
+      padding: 14px;
+      border-radius: 6px;
+      background: #f3f4f6;
+      font-weight: bold;
+    }
+    .ok {
+      background: #dcfce7 !important;
+      color: #166534;
+    }
+    .err {
+      background: #fee2e2 !important;
+      color: #991b1b;
+    }
+  </style>
 </head>
 <body>
-  <h1>こんにちは、GitHub Pages！</h1>
-  <p>HTMLの公開テストです。</p>
+  <h1>Arduino BLE 接続確認</h1>
+  <button id="connectBtn">Bluetooth接続</button>
+  <div id="status">未接続</div>
+
+  <script>
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+    const connectBtn = document.getElementById("connectBtn");
+    const statusEl = document.getElementById("status");
+
+    function setStatus(text, type = "") {
+      statusEl.textContent = text;
+      statusEl.className = type;
+    }
+
+    connectBtn.addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        setStatus("このブラウザはWeb Bluetooth非対応です（Chrome / Edge等を確認してください）", "err");
+        return;
+      }
+
+      try {
+        setStatus("デバイスを検索中...");
+
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "Arduino_BLE_Demo" }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        device.addEventListener("gattserverdisconnected", () => {
+          setStatus(`切断されました: ${device.name || "Arduino"}`, "err");
+        });
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener("characteristicvaluechanged", (event) => {
+          const value = new TextDecoder().decode(event.target.value);
+          setStatus(`Bluetooth通信に成功しました（デバイス: ${device.name} / 受信: ${value}）`, "ok");
+        });
+
+        setStatus(`Bluetooth通信に成功しました（デバイス: ${device.name}）`, "ok");
+      } catch (error) {
+        setStatus(`接続失敗: ${error.message}`, "err");
+      }
+    });
+  </script>
 </body>
 </html>
