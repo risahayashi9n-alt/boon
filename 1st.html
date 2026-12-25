@@ -37,6 +37,24 @@
       font-variant-numeric: tabular-nums;
     }
     #countBox button { margin-top: 12px; }
+    #accBox { margin: 24px 0; }
+    #accBox .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    #accBox .num { font-variant-numeric: tabular-nums; }
+    #accMotion { font-size: 32px; font-weight: bold; }
+    #accTrack {
+      height: 16px;
+      margin: 8px 0 12px;
+      border-radius: 8px;
+      background: #e5e7eb;
+      overflow: hidden;
+    }
+    #accBar { width: 0; height: 100%; background: #2563eb; }
+    #accAxes { display: flex; justify-content: space-between; }
+    .note { margin: 8px 0 0; font-size: 14px; color: #4b5563; }
     table { width: 100%; border-collapse: collapse; }
     th, td {
       padding: 10px 4px;
@@ -59,6 +77,20 @@
     <button id="resetBtn" disabled>回数を0に戻す</button>
   </div>
 
+  <div id="accBox">
+    <div class="head">
+      <span>加速度（動きの大きさ）</span>
+      <span class="num"><span id="accMotion">-</span> g</span>
+    </div>
+    <div id="accTrack"><div id="accBar"></div></div>
+    <div id="accAxes" class="num">
+      <span>X: <span id="accX">-</span> g</span>
+      <span>Y: <span id="accY">-</span> g</span>
+      <span>Z: <span id="accZ">-</span> g</span>
+    </div>
+    <p class="note">動きの大きさは重力を除いた値です。X・Y・Zは重力を含むため、静止中も合計で約1gになります。</p>
+  </div>
+
   <table>
     <tr><th>デバイス名</th><td id="deviceName">-</td></tr>
     <tr><th>受信データ</th><td id="received">-</td></tr>
@@ -71,6 +103,7 @@
     const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
     const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
     const COMMAND_UUID = "beb5483f-36e1-4688-b7f5-ea07361b26a8";
+    const ACC_BAR_MAX_G = 2; // 加速度バーが右端に届く値
     const DATA_TIMEOUT_MS = 5000; // この時間データが来なければ警告
 
     const connectBtn = document.getElementById("connectBtn");
@@ -83,6 +116,10 @@
     const startBtn = document.getElementById("startBtn");
     const pauseBtn = document.getElementById("pauseBtn");
     const resetBtn = document.getElementById("resetBtn");
+
+    const accMotionEl = document.getElementById("accMotion");
+    const accBarEl = document.getElementById("accBar");
+    const accAxisEls = ["accX", "accY", "accZ"].map((id) => document.getElementById(id));
 
     // 回数と計測状態はマイコンが管理し、ページは受信した値を表示する
     let count = null;    // 未受信なら null
@@ -110,11 +147,29 @@
       resetBtn.disabled = !(canSend && count > 0);
     }
 
+    // values は [X, Y, Z, 動きの大きさ]（単位 g）。値がないときは null
+    function showAcc(values) {
+      accAxisEls.forEach((el, i) => {
+        el.textContent = values ? values[i].toFixed(2) : "-";
+      });
+      accMotionEl.textContent = values ? values[3].toFixed(2) : "-";
+      const ratio = values ? Math.min(values[3] / ACC_BAR_MAX_G, 1) : 0;
+      accBarEl.style.width = `${ratio * 100}%`;
+    }
+
     function onData(event) {
       const text = new TextDecoder().decode(event.target.value);
-      receivedEl.textContent = text;
       lastTimeEl.textContent = new Date().toLocaleTimeString("ja-JP");
       lastReceivedAt = Date.now();
+
+      // 加速度 "AX,Y,Z,動きの大きさ"（gを100倍した整数）
+      const acc = text.match(/^A(-?\d+),(-?\d+),(-?\d+),(\d+)$/);
+      if (acc) {
+        showAcc(acc.slice(1).map((v) => Number(v) / 100));
+        return;
+      }
+
+      receivedEl.textContent = text;
 
       const match = text.match(/^(RUN|PAUSE) (\d+)$/);
       running = match ? match[1] === "RUN" : null;
@@ -123,6 +178,7 @@
 
       if (!ready) return;
       if (text === "ERR IMU") {
+        showAcc(null);
         setStatus("接続中ですが、加速度センサーを読み取れません", "err");
       } else if (!match) {
         setStatus("接続中ですが、マイコンのコードが古いようです。新しいコードを書き込んでください", "warn");
@@ -157,6 +213,7 @@
       ready = false;
       connectBtn.textContent = "Bluetooth接続";
       commandChar = null;
+      showAcc(null);
       render();
       if (userDisconnect) {
         setStatus("未接続（切断しました）");
