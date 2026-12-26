@@ -62,6 +62,54 @@
       text-align: left;
     }
     th { width: 40%; font-weight: normal; color: #4b5563; }
+
+    #records { margin-top: 40px; }
+    #records h2 { font-size: 20px; margin: 0; }
+    #records h3 { font-size: 16px; margin: 0 0 8px; }
+    #records [hidden] { display: none; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+    .row button { font-size: 14px; padding: 8px 14px; }
+    .spread { justify-content: space-between; }
+    #recNote { margin: 8px 0; font-size: 14px; color: #4b5563; }
+    #recNote.errText { color: #991b1b; }
+    #sampleBanner {
+      padding: 10px 14px;
+      border-radius: 6px;
+      background: #fef3c7;
+      color: #92400e;
+      font-size: 14px;
+      font-weight: bold;
+    }
+    .modes { display: flex; gap: 0; }
+    .modes button { flex: 1; border: 1px solid #d1d5db; background: #f3f4f6; color: #1f2937; }
+    .modes button[aria-pressed="true"] { background: #fff; font-weight: bold; box-shadow: inset 0 -3px #eb6834; }
+    .statLabel { font-size: 14px; color: #4b5563; }
+    .stat { font-size: 32px; font-weight: bold; }
+    .unit { font-size: 16px; font-weight: normal; }
+    .card { margin: 20px 0; padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; }
+    .card p { margin: 0 0 12px; }
+    .pair { display: flex; gap: 32px; margin-bottom: 8px; }
+    .pair .stat { font-size: 24px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+    .chart svg { display: block; }
+    .chart.loading { opacity: 0.5; }
+    .chart .tick { font-size: 12px; fill: #4b5563; font-variant-numeric: tabular-nums; }
+    .chart .refLabel { font-size: 12px; font-weight: bold; fill: #1f2937; stroke: #fff; stroke-width: 3; paint-order: stroke; }
+    .bar:hover path, .bar:focus path { fill: #c9501f; }
+    .bar:focus { outline: none; }
+    .bar:focus-visible { outline: 2px solid #2563eb; }
+    #chartTip {
+      position: fixed;
+      transform: translateX(-50%);
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #1f2937;
+      color: #fff;
+      font-size: 12px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    #tipValue { font-size: 14px; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -97,6 +145,66 @@
     <tr><th>最終受信時刻</th><td id="lastTime">-</td></tr>
   </table>
 
+  <section id="records">
+    <h2>これまでの記録</h2>
+    <div class="row">
+      <button id="loginBtn" hidden>Googleでログイン</button>
+      <button id="sampleBtn">見本データを見る</button>
+      <button id="csvBtn" hidden>CSVで保存</button>
+    </div>
+    <div id="userName" class="statLabel"></div>
+    <p id="recNote" role="status">読み込み中...</p>
+    <div id="sampleBanner" hidden>見本データを表示しています（実際の記録ではありません）</div>
+
+    <div id="recBody" hidden>
+      <div class="row modes" role="group" aria-label="表示する期間">
+        <button data-mode="day">日</button>
+        <button data-mode="week">週</button>
+        <button data-mode="month">月</button>
+      </div>
+      <div class="row spread">
+        <button id="prevBtn" aria-label="前の期間">◀</button>
+        <span id="periodName"></span>
+        <button id="nextBtn" aria-label="次の期間">▶</button>
+      </div>
+      <div class="statLabel" id="periodStatLabel"></div>
+      <div class="stat"><span id="periodStat">0</span> <span class="unit">回</span></div>
+      <div id="periodChart" class="chart"></div>
+      <details>
+        <summary>数字の表で見る</summary>
+        <table>
+          <thead><tr><th id="tableHead">日付</th><th>回数</th></tr></thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </details>
+
+      <div class="card">
+        <h3>今日といつもの比較</h3>
+        <p id="compareText"></p>
+        <div id="compareBody">
+          <div class="pair">
+            <div>
+              <div class="statLabel"><span class="dot" style="background:#eb6834"></span>今日</div>
+              <div class="stat"><span id="todayStat">0</span> <span class="unit">回</span></div>
+            </div>
+            <div>
+              <div class="statLabel"><span class="dot" style="background:#9ca3af"></span>いつものこの時刻</div>
+              <div class="stat"><span id="usualStat">0</span> <span class="unit">回</span></div>
+            </div>
+          </div>
+          <div id="compareChart" class="chart"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>過去7日間</h3>
+        <p id="weekText"></p>
+        <div id="weekBody"><div id="weekChart" class="chart"></div></div>
+      </div>
+    </div>
+    <div id="chartTip" hidden><div id="tipValue"></div><div id="tipLabel"></div></div>
+  </section>
+
   <script>
     // マイコン側のコードと同じ値にすること
     const DEVICE_NAME = "Arduino_BLE_Demo";
@@ -127,6 +235,7 @@
     let commandChar = null;
     let sending = false;
     let commandFailed = false;
+    let tracked = null;  // 記録済みの回数 { id: デバイス, count: 回数 }
     let device = null;
     let ready = false;          // 通信の準備まで完了しているか
     let userDisconnect = false; // 切断ボタンによる切断か
@@ -157,6 +266,17 @@
       accBarEl.style.width = `${ratio * 100}%`;
     }
 
+    // 前回から増えた回数を history.js に知らせる。
+    // 同じXIAOに接続し直したときは、切断中に増えた分もここで加わる
+    function reportSwings(newCount) {
+      if (tracked && tracked.id === device.id) {
+        // 前回より小さければ、0に戻してから数えた回数とみなす
+        const added = newCount >= tracked.count ? newCount - tracked.count : newCount;
+        if (added > 0) window.dispatchEvent(new CustomEvent("swing", { detail: { added } }));
+      }
+      tracked = { id: device.id, count: newCount };
+    }
+
     function onData(event) {
       const text = new TextDecoder().decode(event.target.value);
       lastTimeEl.textContent = new Date().toLocaleTimeString("ja-JP");
@@ -173,7 +293,10 @@
 
       const match = text.match(/^(RUN|PAUSE) (\d+)$/);
       running = match ? match[1] === "RUN" : null;
-      if (match) count = Number(match[2]);
+      if (match) {
+        count = Number(match[2]);
+        reportSwings(count);
+      }
       render();
 
       if (!ready) return;
@@ -297,5 +420,6 @@
       }
     }, 1000);
   </script>
+  <script type="module" src="history.js"></script>
 </body>
 </html>
