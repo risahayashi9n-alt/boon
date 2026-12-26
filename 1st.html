@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>腕振りカウンター</title>
   <style>
+    :root {
+      color-scheme: only light;        /* Androidの自動ダーク表示で色が崩れるのを防ぐ */
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;          /* 一部の文字だけ拡大されるのを防ぐ */
+    }
+    * { box-sizing: border-box; }
     body {
       font-family: sans-serif;
       max-width: 640px;
@@ -36,7 +42,7 @@
       line-height: 1.1;
       font-variant-numeric: tabular-nums;
     }
-    #countBox button { margin-top: 12px; }
+    #controls { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
     #accBox { margin: 24px 0; }
     #accBox .head {
       display: flex;
@@ -53,7 +59,7 @@
       overflow: hidden;
     }
     #accBar { width: 0; height: 100%; background: #2563eb; }
-    #accAxes { display: flex; justify-content: space-between; }
+    #accAxes { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
     .note { margin: 8px 0 0; font-size: 14px; color: #4b5563; }
     table { width: 100%; border-collapse: collapse; }
     th, td {
@@ -81,6 +87,7 @@
       border-radius: 8px;
     }
     #account > div { flex: 1 1 200px; }
+    #userName, #recNote, #received { overflow-wrap: anywhere; }
     #userName { font-weight: bold; }
     #recNote { font-size: 14px; color: #4b5563; }
     #recNote.errText { color: #991b1b; }
@@ -103,7 +110,8 @@
     .pair { display: flex; gap: 32px; margin-bottom: 8px; }
     .pair .stat { font-size: 24px; }
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
-    .chart svg { display: block; }
+    .chart svg { display: block; max-width: 100%; }
+    .chart { touch-action: pan-y; }   /* 横になぞって値を見られるようにし、縦はスクロールする */
     .chart.loading { opacity: 0.5; }
     .chart .tick { font-size: 12px; fill: #4b5563; font-variant-numeric: tabular-nums; }
     .chart .refLabel { font-size: 12px; font-weight: bold; fill: #1f2937; stroke: #fff; stroke-width: 3; paint-order: stroke; }
@@ -122,6 +130,27 @@
       pointer-events: none;
     }
     #tipValue { font-size: 14px; font-weight: bold; }
+    details summary { padding: 12px 0; cursor: pointer; }
+
+    /* スマホ */
+    @media (max-width: 600px) {
+      body { margin: 16px auto 32px; }
+      h1 { font-size: 22px; margin: 0 0 12px; }
+      button, .row button { min-height: 48px; padding: 10px 12px; font-size: 16px; }
+      #loginBtn, #connectBtn { width: 100%; }
+      #account { margin-bottom: 16px; }
+      #account > div { flex-basis: 100%; }
+      #status { margin: 12px 0; }
+      #countBox { margin: 16px 0; }
+      #count { font-size: 88px; }
+      #controls { display: grid; grid-template-columns: 1fr 1fr; }
+      #resetBtn { grid-column: 1 / -1; }
+      #prevBtn, #nextBtn { min-width: 56px; }
+      #sampleBtn, #csvBtn { flex: 1 1 140px; }
+      #periodName { flex: 1; text-align: center; }
+      .card { padding: 12px; }
+      .pair { gap: 24px; }
+    }
   </style>
 </head>
 <body>
@@ -141,9 +170,11 @@
   <div id="countBox">
     <div>腕振り回数</div>
     <div><span id="count">-</span> 回</div>
-    <button id="startBtn" disabled>計測開始</button>
-    <button id="pauseBtn" disabled>一時停止</button>
-    <button id="resetBtn" disabled>回数を0に戻す</button>
+    <div id="controls">
+      <button id="startBtn" disabled>計測開始</button>
+      <button id="pauseBtn" disabled>一時停止</button>
+      <button id="resetBtn" disabled>回数を0に戻す</button>
+    </div>
   </div>
 
   <div id="accBox">
