@@ -70,7 +70,19 @@
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
     .row button { font-size: 14px; padding: 8px 14px; }
     .spread { justify-content: space-between; }
-    #recNote { margin: 8px 0; font-size: 14px; color: #4b5563; }
+    #account {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      align-items: center;
+      margin-bottom: 24px;
+      padding: 12px 14px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+    }
+    #account > div { flex: 1 1 200px; }
+    #userName { font-weight: bold; }
+    #recNote { font-size: 14px; color: #4b5563; }
     #recNote.errText { color: #991b1b; }
     #sampleBanner {
       padding: 10px 14px;
@@ -114,6 +126,15 @@
 </head>
 <body>
   <h1>腕振りカウンター</h1>
+
+  <div id="account">
+    <button id="loginBtn" hidden>Googleでログイン</button>
+    <div>
+      <div id="userName"></div>
+      <div id="recNote" role="status">読み込み中...</div>
+    </div>
+  </div>
+
   <button id="connectBtn">Bluetooth接続</button>
   <div id="status" role="status">未接続</div>
 
@@ -148,12 +169,9 @@
   <section id="records">
     <h2>これまでの記録</h2>
     <div class="row">
-      <button id="loginBtn" hidden>Googleでログイン</button>
       <button id="sampleBtn">見本データを見る</button>
       <button id="csvBtn" hidden>CSVで保存</button>
     </div>
-    <div id="userName" class="statLabel"></div>
-    <p id="recNote" role="status">読み込み中...</p>
     <div id="sampleBanner" hidden>見本データを表示しています（実際の記録ではありません）</div>
 
     <div id="recBody" hidden>
